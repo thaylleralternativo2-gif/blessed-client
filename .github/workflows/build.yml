@@ -1,0 +1,101 @@
+name: Build Blessed Client
+on: [workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar Template Fabric
+        run: |
+          wget "https://fabricmc.net/api/generate/template?mod_name=Blessed&mod_id=blessed&package_name=com.blessed&minecraft_version=1.21.4" -O template.zip
+          unzip template.zip
+          rm template.zip
+      - name: Configurar Java 21
+        uses: actions/setup-java@v3
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - name: Injetar o Código do Blessed
+        run: |
+          rm src/main/java/com/blessed/ExampleMod.java
+          cat << 'EOF' > src/main/java/com/blessed/BlessedClient.java
+          package com.blessed;
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+          import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+          import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+          import net.minecraft.client.MinecraftClient;
+          import net.minecraft.client.gui.DrawContext;
+          import net.minecraft.client.gui.screen.Screen;
+          import net.minecraft.client.option.KeyBinding;
+          import net.minecraft.client.util.InputUtil;
+          import net.minecraft.text.Text;
+          import org.lwjgl.glfw.GLFW;
+          public class BlessedClient implements ClientModInitializer {
+              public static KeyBinding openMenuKey;
+              public static boolean showFps = true;
+              public static boolean toggleSprint = true;
+              @Override
+              public void onInitializeClient() {
+                  openMenuKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                          "key.blessed.open_menu", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_RIGHT_SHIFT, "category.blessed.main"
+                  ));
+                  ClientTickEvents.END_CLIENT_TICK.register(client -> {
+                      while (openMenuKey.wasPressed()) { if (client.currentScreen == null) { client.setScreen(new BlessedMenuScreen()); } }
+                      if (toggleSprint && client.player != null) { if (client.options.forwardKey.isPressed() && !client.player.isSneaking()) { client.player.setSprinting(true); } }
+                  });
+                  HudRenderCallback.EVENT.register((context, tickCounter) -> {
+                      MinecraftClient client = MinecraftClient.getInstance();
+                      if (client.player == null || client.options.hudHidden) return;
+                      if (showFps) {
+                          String text = "Blessed | " + client.getCurrentFps() + " FPS";
+                          int w = client.textRenderer.getWidth(text);
+                          context.fill(6, 6, 14 + w, 22, 0x9009090B);
+                          context.drawTextWithShadow(client.textRenderer, text, 10, 10, 0xFFA855F7);
+                      }
+                  });
+              }
+              public static class BlessedMenuScreen extends Screen {
+                  public BlessedMenuScreen() { super(Text.literal("Blessed Client")); }
+                  @Override
+                  public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+                      context.fill(0, 0, this.width, this.height, 0x80000000);
+                      int x = (this.width - 280) / 2; int y = (this.height - 150) / 2;
+                      context.fill(x, y, x + 280, y + 150, 0xEE09090B);
+                      context.fill(x, y, x + 280, y + 28, 0xFF18181B);
+                      context.fill(x, y + 28, x + 280, y + 30, 0xFFA855F7);
+                      context.drawTextWithShadow(this.textRenderer, "BLESSED CLIENT 1.21.4", x + 12, y + 10, 0xFFFFFFFF);
+                      drawToggle(context, x + 15, y + 46, 250, 26, "FPS Counter", showFps);
+                      drawToggle(context, x + 15, y + 80, 250, 26, "Toggle Sprint", toggleSprint);
+                      super.render(context, mouseX, mouseY, delta);
+                  }
+                  private void drawToggle(DrawContext context, int x, int y, int w, int h, String label, boolean on) {
+                      context.fill(x, y, x + w, y + h, 0xFF18181B);
+                      context.drawTextWithShadow(this.textRenderer, label, x + 10, y + 9, 0xFFFFFFFF);
+                      context.drawTextWithShadow(this.textRenderer, on ? "ON" : "OFF", x + w - 28, y + 9, on ? 0xFF22C55E : 0xFFEF4444);
+                  }
+                  @Override
+                  public boolean mouseClicked(double mouseX, double mouseY, int button) {
+                      int x = (this.width - 280) / 2; int y = (this.height - 150) / 2;
+                      if (mouseX >= x + 15 && mouseX <= x + 265) {
+                          if (mouseY >= y + 46 && mouseY <= y + 72) { showFps = !showFps; return true; }
+                          if (mouseY >= y + 80 && mouseY <= y + 106) { toggleSprint = !toggleSprint; return true; }
+                      }
+                      return super.mouseClicked(mouseX, mouseY, button);
+                  }
+                  @Override
+                  public boolean shouldPause() { return false; }
+              }
+          }
+          EOF
+      - name: Consertar Entrypoint no fabric.mod.json
+        run: |
+          sed -i 's/"com.blessed.Blessed"/"com.blessed.BlessedClient"/g' src/main/resources/fabric.mod.json
+      - name: Compilar o .jar
+        run: |
+          chmod +x gradlew
+          ./gradlew build
+      - name: Disponibilizar para Download
+        uses: actions/upload-artifact@v4
+        with:
+          name: blessed-client-jar
+          path: build/libs/blessed-1.0.0.jar
